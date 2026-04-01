@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+<meta name="theme-color" content="#07090C"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<title>Brother's Smart Surveillance AI</title>
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@300;400;500;600;700;800&display=swap');
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body,#root{height:100%;background:#07090C;color:#E8EAED;font-family:'Outfit',sans-serif;overflow-x:hidden}
+::-webkit-scrollbar{width:4px;background:#0E1117}
+::-webkit-scrollbar-thumb{background:#1E2733;border-radius:2px}
+button{font-family:'Outfit',sans-serif;cursor:pointer;border:none;outline:none}
+input,select{font-family:'Outfit',sans-serif;outline:none}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:0.4;transform:scale(0.7)}}
+@keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0.35}}
+@keyframes scanLine{0%{top:0%}100%{top:100%}}
+@keyframes glow{0%,100%{box-shadow:0 0 8px rgba(239,68,68,0.4)}50%{box-shadow:0 0 22px rgba(239,68,68,0.8)}}
+.fade-in{animation:fadeIn 0.3s ease forwards}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
+
+const T = {
+  bg:"#07090C",surface:"#0E1117",surface2:"#151B24",border:"#1E2733",
+  accent:"#00E5A0",accentDim:"rgba(0,229,160,0.1)",blue:"#3B82F6",blueDim:"rgba(59,130,246,0.1)",
+  warn:"#F97316",warnDim:"rgba(249,115,22,0.1)",danger:"#EF4444",dangerDim:"rgba(239,68,68,0.1)",
+  text:"#E8EAED",muted:"#6B7280",subtle:"#374151"
+};
+
+const Badge = ({children,color="accent",style={}}) => {
+  const c={accent:{bg:T.accentDim,text:T.accent},blue:{bg:T.blueDim,text:"#60A5FA"},
+    warn:{bg:T.warnDim,text:T.warn},danger:{bg:T.dangerDim,text:T.danger},
+    gray:{bg:"rgba(107,114,128,0.1)",text:T.muted}}[color]||{bg:T.accentDim,text:T.accent};
+  return <span style={{display:"inline-flex",alignItems:"center",gap:4,background:c.bg,color:c.text,
+    fontSize:10,fontWeight:600,letterSpacing:"0.06em",padding:"2px 8px",borderRadius:20,
+    fontFamily:"'DM Mono',monospace",...style}}>{children}</span>;
+};
+
+const Dot = ({color=T.accent,size=7}) => (
+  <span style={{width:size,height:size,borderRadius:"50%",background:color,display:"inline-block",
+    animation:"pulse 1.6s infinite",flexShrink:0}}/>
+);
+
+const Card = ({children,style={},onClick}) => (
+  <div onClick={onClick} style={{background:T.surface,border:`0.5px solid ${T.border}`,borderRadius:14,
+    padding:"1.25rem",transition:"all 0.2s",cursor:onClick?"pointer":"default",...style}}
+    onMouseEnter={e=>{if(onClick){e.currentTarget.style.background=T.surface2;e.currentTarget.style.borderColor=T.subtle}}}
+    onMouseLeave={e=>{if(onClick){e.currentTarget.style.background=T.surface;e.currentTarget.style.borderColor=T.border}}}>
+    {children}
+  </div>
+);
+
+const Metric = ({label,value,sub,color=T.text}) => (
+  <div style={{background:T.surface2,borderRadius:10,padding:"1rem",textAlign:"center"}}>
+    <div style={{fontSize:22,fontWeight:700,color,lineHeight:1}}>{value}</div>
+    {sub&&<div style={{fontSize:10,color:T.accent,fontFamily:"'DM Mono',monospace",marginTop:2}}>{sub}</div>}
+    <div style={{fontSize:11,color:T.muted,marginTop:4}}>{label}</div>
+  </div>
+);
+
+const Btn = ({children,onClick,variant="primary",style={},size="md"}) => {
+  const sz={sm:{fontSize:12,padding:"7px 14px"},md:{fontSize:13,padding:"10px 20px"},lg:{fontSize:15,padding:"13px 28px"}}[size];
+  const v={primary:{background:T.accent,color:"#001A0D",border:"none"},
+    secondary:{background:"transparent",color:T.text,border:`0.5px solid ${T.border}`},
+    ghost:{background:"transparent",color:T.muted,border:"none"}}[variant]||{};
+  return <button onClick={onClick} style={{...v,...sz,fontWeight:600,borderRadius:9,transition:"all 0.15s",
+    display:"inline-flex",alignItems:"center",gap:6,...style}}
+    onMouseEnter={e=>{e.currentTarget.style.opacity="0.82";e.currentTarget.style.transform="translateY(-1px)"}}
+    onMouseLeave={e=>{e.currentTarget.style.opacity="1";e.currentTarget.style.transform="none"}}>
+    {children}
+  </button>;
+};
+
+const Toggle = ({value,onChange}) => (
+  <div onClick={()=>onChange(!value)} style={{width:40,height:22,borderRadius:11,
+    background:value?T.accent:T.surface2,border:`1px solid ${value?T.accent:T.border}`,
+    cursor:"pointer",position:"relative",transition:"all 0.2s"}}>
+    <div style={{width:16,height:16,borderRadius:"50%",background:"#fff",position:"absolute",
+      top:2,left:value?20:2,transition:"left 0.2s"}}/>
+  </div>
+);
+
+// Camera Feed
+const CamFeed = ({cam,onClick,selected}) => {
+  const sc = {live:T.accent,alert:T.danger,offline:T.muted}[cam.status]||T.muted;
+  return (
+    <div onClick={()=>onClick(cam)} style={{position:"relative",aspectRatio:"16/9",background:T.surface2,
+      borderRadius:10,overflow:"hidden",border:`1.5px solid ${selected?sc:T.border}`,cursor:"pointer",transition:"border-color 0.2s"}}>
+      <div style={{position:"absolute",inset:0,background:`linear-gradient(135deg,${T.surface2},#0a1020)`}}>
+        <svg width="100%" height="100%" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice">
+          {[40,80,120,160,200,240,280].map(x=><line key={x} x1={x} y1={0} x2={x} y2={180} stroke={T.border} strokeWidth={0.5}/>)}
+          {[36,72,108,144].map(y=><line key={y} x1={0} y1={y} x2={320} y2={y} stroke={T.border} strokeWidth={0.5}/>)}
+          <path d="M8 22 L8 8 L22 8" stroke={sc} strokeWidth={1.5} fill="none"/>
+          <path d="M312 8 L298 8 M312 8 L312 22" stroke={sc} strokeWidth={1.5} fill="none"/>
+          <path d="M8 158 L8 172 L22 172" stroke={sc} strokeWidth={1.5} fill="none"/>
+          <path d="M312 172 L298 172 M312 172 L312 158" stroke={sc} strokeWidth={1.5} fill="none"/>
+          {cam.detections&&cam.detections.map((d,i)=>(
+            <g key={i}>
+              <rect x={d.x} y={d.y} width={d.w} height={d.h} fill="none"
+                stroke={d.threat?T.danger:T.accent} strokeWidth={1.2} rx={2}
+                style={{animation:"blink 2s infinite"}}/>
+              <rect x={d.x} y={d.y-14} width={d.label.length*6.5+8} height={13}
+                fill={d.threat?T.danger:T.accent} rx={2}/>
+              <text x={d.x+4} y={d.y-4} fontSize={8} fill={d.threat?"#fff":"#001A0D"}
+                fontFamily="'DM Mono',monospace">{d.label}</text>
+            </g>
+          ))}
+          {cam.status==="live"&&<rect x={0} y={0} width={320} height={2.5} fill={sc} opacity={0.4} style={{animation:"scanLine 3s linear infinite"}}/>}
+        </svg>
+      </div>
+      <div style={{position:"absolute",top:8,left:8}}>
+        <span style={{background:`${sc}18`,color:sc,fontSize:9,fontFamily:"'DM Mono',monospace",
+          padding:"2px 7px",borderRadius:4,border:`0.5px solid ${sc}40`,display:"flex",alignItems:"center",gap:4}}>
+          <Dot color={sc} size={5}/>{cam.name}
+        </span>
+      </div>
+      <div style={{position:"absolute",top:8,right:8,fontSize:9,fontFamily:"'DM Mono',monospace",color:"rgba(255,255,255,0.35)"}}>{cam.time}</div>
+      <div style={{position:"absolute",bottom:8,left:8,fontSize:9,fontFamily:"'DM Mono',monospace",color:sc,textTransform:"uppercase"}}>{cam.status}</div>
+      {cam.status==="alert"&&<div style={{position:"absolute",inset:0,border:`2px solid ${T.danger}`,borderRadius:10,animation:"glow 1.5s infinite",pointerEvents:"none"}}/>}
+    </div>
+  );
+};
+
+// Data
+const CAMERAS = [
+  {id:1,name:"CAM-01 / ENTRANCE",status:"alert",time:"14:32:07",location:"Main Gate",detections:[{x:90,y:40,w:55,h:100,label:"PERSON"},{x:200,y:60,w:40,h:70,label:"UNKNOWN",threat:true}]},
+  {id:2,name:"CAM-02 / PARKING",status:"live",time:"14:32:07",location:"Basement",detections:[{x:60,y:60,w:90,h:60,label:"VEHICLE"}]},
+  {id:3,name:"CAM-03 / LOBBY",status:"live",time:"14:32:07",location:"Ground Floor",detections:[]},
+  {id:4,name:"CAM-04 / ROOF",status:"offline",time:"14:28:41",location:"Terrace",detections:[]},
+];
+const ALERTS = [
+  {id:1,sev:"high",icon:"◬",title:"Unknown person detected at entrance",cam:"CAM-01",time:"Just now"},
+  {id:2,sev:"medium",icon:"◉",title:"Motion in restricted parking zone",cam:"CAM-02",time:"3m ago"},
+  {id:3,sev:"low",icon:"◇",title:"Authorized vehicle logged — MH01AB1234",cam:"CAM-02",time:"12m ago"},
+  {id:4,sev:"medium",icon:"◌",title:"CAM-04 offline — check PoE connection",cam:"CAM-04",time:"32m ago"},
+  {id:5,sev:"low",icon:"◎",title:"New subscriber: Raj Sharma (Business plan)",cam:"—",time:"1h ago"},
+];
+const CUSTOMERS = [
+  {id:1,name:"Raj Sharma",phone:"+91 98765 43210",plan:"Business",cams:8,status:"trial",location:"Borivali West",end:"15 May 2026"},
+  {id:2,name:"Priya Mehta",phone:"+91 87654 32109",plan:"Home",cams:4,status:"paid",location:"Malad East",end:"—"},
+  {id:3,name:"Suresh Patil",phone:"+91 76543 21098",plan:"Enterprise",cams:24,status:"paid",location:"Andheri West",end:"—"},
+  {id:4,name:"Anita Desai",phone:"+91 65432 10987",plan:"Home",cams:2,status:"trial",location:"Kandivali East",end:"22 May 2026"},
+  {id:5,name:"Mohammed Khan",phone:"+91 54321 09876",plan:"Business",cams:12,status:"paid",location:"Goregaon East",end:"—"},
+];
+const DETECTION = [
+  {label:"Person detection",acc:98.2,count:312,icon:"◎"},
+  {label:"Vehicle detection",acc:96.7,count:89,icon:"◇"},
+  {label:"Face recognition",acc:94.1,count:41,icon:"◈"},
+  {label:"Intrusion detection",acc:99.1,count:7,icon:"◬"},
+  {label:"Object classification",acc:91.3,count:156,icon:"⊞"},
+  {label:"License plate reading",acc:88.5,count:23,icon:"◉"},
+];
+const PLANS = [
+  {name:"Home",price:999,cams:4,features:["Motion detection alerts","7-day cloud recording","Mobile app + WhatsApp alerts","1 user access","2 months FREE trial"],popular:false},
+  {name:"Business",price:2499,cams:16,features:["AI person & vehicle detection","Face recognition + watchlists","30-day cloud storage","Multi-user access (5 users)","Natural language video search","Priority WhatsApp support","2 months FREE trial"],popular:true},
+  {name:"Enterprise",price:5999,cams:999,features:["Unlimited cameras","Custom AI model training","90-day cloud + on-premise","Full API access & webhooks","Dedicated account manager","99.9% SLA guarantee","2 months FREE trial"],popular:false},
+];
+
+// Pages
+const DashboardPage = () => {
+  const [selCam,setSelCam] = useState(null);
+  const [time,setTime] = useState(new Date());
+  useEffect(()=>{const t=setInterval(()=>setTime(new Date()),1000);return()=>clearInterval(t)},[]);
+  return (
+    <div style={{padding:"1.5rem",animation:"fadeIn 0.3s ease"}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:"1.5rem"}}>
+        <div>
+          <div style={{fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace",letterSpacing:"0.08em",marginBottom:4}}>LIVE OPERATIONS CENTER</div>
+          <h1 style={{fontSize:22,fontWeight:700,letterSpacing:"-0.02em"}}>Security Dashboard</h1>
+        </div>
+        <div style={{textAlign:"right"}}>
+          <div style={{fontSize:18,fontWeight:700,fontFamily:"'DM Mono',monospace",color:T.accent}}>{time.toLocaleTimeString("en-IN")}</div>
+          <div style={{fontSize:10,color:T.muted}}>{time.toLocaleDateString("en-IN",{weekday:"short",day:"numeric",month:"short",year:"numeric"})}</div>
+        </div>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:"1.5rem"}}>
+        <Metric label="Cameras online" value="3/4" color={T.accent}/>
+        <Metric label="Active alerts" value="2" sub="HIGH PRIORITY" color={T.danger}/>
+        <Metric label="AI detections today" value="47" color={T.text}/>
+        <Metric label="System uptime" value="99.7%" color={T.accent}/>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 300px",gap:"1rem"}}>
+        <div>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10}}>
+            <span style={{fontSize:13,fontWeight:600}}>Live feeds</span>
+            <Badge color="accent"><Dot color={T.accent} size={5}/>&nbsp;LIVE</Badge>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+            {CAMERAS.map(cam=><CamFeed key={cam.id} cam={cam} onClick={setSelCam} selected={selCam?.id===cam.id}/>)}
+          </div>
+          {selCam&&(
+            <Card style={{marginTop:10,padding:"0.875rem 1.25rem"}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+                <span style={{fontSize:13,fontWeight:600}}>{selCam.name}</span>
+                <button onClick={()=>setSelCam(null)} style={{background:"none",color:T.muted,fontSize:16,lineHeight:1}}>✕</button>
+              </div>
+              <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}}>
+                <div style={{fontSize:12,color:T.muted}}>Location<div style={{color:T.text,fontWeight:500,marginTop:2}}>{selCam.location}</div></div>
+                <div style={{fontSize:12,color:T.muted}}>Status<div style={{marginTop:2}}><Badge color={selCam.status==="alert"?"danger":selCam.status==="offline"?"gray":"accent"}>{selCam.status.toUpperCase()}</Badge></div></div>
+                <div style={{fontSize:12,color:T.muted}}>Objects<div style={{color:T.text,fontWeight:500,marginTop:2}}>{selCam.detections?.length||0} detected</div></div>
+              </div>
+            </Card>
+          )}
+        </div>
+        <div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+            <span style={{fontSize:13,fontWeight:600}}>Alerts</span>
+            <Badge color="danger">2 new</Badge>
+          </div>
+          <div style={{display:"flex",flexDirection:"column",gap:6}}>
+            {ALERTS.map(a=>(
+              <Card key={a.id} style={{padding:"0.75rem 1rem"}}>
+                <div style={{display:"flex",gap:10,alignItems:"flex-start"}}>
+                  <div style={{width:30,height:30,borderRadius:7,display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,flexShrink:0,
+                    background:a.sev==="high"?T.dangerDim:a.sev==="medium"?T.warnDim:T.accentDim,
+                    color:a.sev==="high"?T.danger:a.sev==="medium"?T.warn:T.accent}}>{a.icon}</div>
+                  <div style={{flex:1,minWidth:0}}>
+                    <div style={{fontSize:12,fontWeight:500,lineHeight:1.4,marginBottom:3}}>{a.title}</div>
+                    <div style={{fontSize:10,color:T.muted,fontFamily:"'DM Mono',monospace"}}>{a.cam} · {a.time}</div>
+                  </div>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const CamerasPage = () => {
+  const [view,setView] = useState("grid");
+  return (
+    <div style={{padding:"1.5rem",animation:"fadeIn 0.3s ease"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"1.5rem"}}>
+        <div>
+          <div style={{fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace",letterSpacing:"0.08em",marginBottom:4}}>CAMERA MANAGEMENT</div>
+          <h1 style={{fontSize:22,fontWeight:700,letterSpacing:"-0.02em"}}>All Cameras</h1>
+        </div>
+        <div style={{display:"flex",gap:8}}>
+          <Btn variant="secondary" size="sm" onClick={()=>setView(v=>v==="grid"?"list":"grid")}>{view==="grid"?"⊟ List":"⊞ Grid"}</Btn>
+          <Btn size="sm">+ Add Camera</Btn>
+        </div>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:view==="grid"?"repeat(auto-fill,minmax(260px,1fr))":"1fr",gap:10}}>
+        {CAMERAS.map(cam=>(
+          <Card key={cam.id} style={{padding:view==="grid"?0:"1rem"}}>
+            {view==="grid"?(
+              <>
+                <CamFeed cam={cam} onClick={()=>{}} selected={false}/>
+                <div style={{padding:"0.75rem 1rem"}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                    <span style={{fontSize:13,fontWeight:600}}>{cam.name}</span>
+                    <Badge color={cam.status==="alert"?"danger":cam.status==="offline"?"gray":"accent"}>{cam.status}</Badge>
+                  </div>
+                  <div style={{fontSize:12,color:T.muted,marginTop:3}}>{cam.location}</div>
+                </div>
+              </>
+            ):(
+              <div style={{display:"flex",alignItems:"center",gap:14}}>
+                <div style={{width:44,height:44,borderRadius:10,background:T.surface2,display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,flexShrink:0}}>◉</div>
+                <div style={{flex:1}}>
+                  <div style={{fontSize:13,fontWeight:600}}>{cam.name}</div>
+                  <div style={{fontSize:12,color:T.muted}}>{cam.location} · {cam.time}</div>
+                </div>
+                <Badge color={cam.status==="alert"?"danger":cam.status==="offline"?"gray":"accent"}>{cam.status}</Badge>
+                <Btn variant="secondary" size="sm">View</Btn>
+              </div>
+            )}
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const AlertsPage = () => {
+  const [filter,setFilter] = useState("all");
+  const filtered = filter==="all"?ALERTS:ALERTS.filter(a=>a.sev===filter);
+  return (
+    <div style={{padding:"1.5rem",animation:"fadeIn 0.3s ease"}}>
+      <div style={{marginBottom:"1.5rem"}}>
+        <div style={{fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace",letterSpacing:"0.08em",marginBottom:4}}>ALERT CENTER</div>
+        <h1 style={{fontSize:22,fontWeight:700,letterSpacing:"-0.02em"}}>Security Alerts</h1>
+      </div>
+      <div style={{display:"flex",gap:6,marginBottom:"1.25rem"}}>
+        {["all","high","medium","low"].map(f=>(
+          <button key={f} onClick={()=>setFilter(f)} style={{padding:"6px 14px",borderRadius:20,fontSize:12,fontWeight:500,
+            border:`0.5px solid ${filter===f?T.accent:T.border}`,background:filter===f?T.accentDim:"transparent",
+            color:filter===f?T.accent:T.muted,cursor:"pointer",transition:"all 0.15s",textTransform:"capitalize"}}>
+            {f}
+          </button>
+        ))}
+      </div>
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {filtered.map(a=>(
+          <Card key={a.id} style={{padding:"1rem 1.25rem"}}>
+            <div style={{display:"flex",gap:12,alignItems:"flex-start"}}>
+              <div style={{width:40,height:40,borderRadius:10,display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0,
+                background:a.sev==="high"?T.dangerDim:a.sev==="medium"?T.warnDim:T.accentDim,
+                color:a.sev==="high"?T.danger:a.sev==="medium"?T.warn:T.accent}}>{a.icon}</div>
+              <div style={{flex:1}}>
+                <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
+                  <span style={{fontSize:14,fontWeight:600}}>{a.title}</span>
+                  <Badge color={a.sev==="high"?"danger":a.sev==="medium"?"warn":"accent"}>{a.sev.toUpperCase()}</Badge>
+                </div>
+                <div style={{fontSize:12,color:T.muted}}>Camera: {a.cam} &nbsp;·&nbsp; {a.time}</div>
+              </div>
+              <div style={{display:"flex",gap:6}}>
+                <Btn variant="secondary" size="sm">View clip</Btn>
+                <Btn variant="ghost" size="sm">Dismiss</Btn>
+              </div>
+            </div>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const DetectionPage = () => (
+  <div style={{padding:"1.5rem",animation:"fadeIn 0.3s ease"}}>
+    <div style={{marginBottom:"1.5rem"}}>
+      <div style={{fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace",letterSpacing:"0.08em",marginBottom:4}}>COMPUTER VISION ENGINE</div>
+      <h1 style={{fontSize:22,fontWeight:700,letterSpacing:"-0.02em"}}>AI Detection</h1>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:"1.5rem"}}>
+      <Metric label="Model" value="YOLOv8" color={T.blue}/>
+      <Metric label="Avg latency" value="41ms" color={T.accent}/>
+      <Metric label="Today's detections" value="628" color={T.text}/>
+      <Metric label="Overall accuracy" value="96.3%" color={T.accent}/>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))",gap:10}}>
+      {DETECTION.map((d,i)=>(
+        <Card key={i}>
+          <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:12}}>
+            <div style={{width:38,height:38,borderRadius:9,background:T.accentDim,display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,color:T.accent}}>{d.icon}</div>
+            <div>
+              <div style={{fontSize:13,fontWeight:600}}>{d.label}</div>
+              <div style={{fontSize:11,color:T.muted}}>{d.count} events today</div>
+            </div>
+          </div>
+          <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
+            <span style={{fontSize:11,color:T.muted}}>Accuracy</span>
+            <span style={{fontSize:12,fontWeight:600,fontFamily:"'DM Mono',monospace",color:d.acc>95?T.accent:d.acc>90?T.warn:T.danger}}>{d.acc}%</span>
+          </div>
+          <div style={{height:4,background:T.surface2,borderRadius:4,overflow:"hidden"}}>
+            <div style={{height:"100%",width:`${d.acc}%`,background:d.acc>95?T.accent:d.acc>90?T.warn:T.danger,borderRadius:4,transition:"width 0.8s ease"}}/>
+          </div>
+        </Card>
+      ))}
+    </div>
+  </div>
+);
+
+const CustomersPage = () => {
+  const [search,setSearch] = useState("");
+  const filtered = CUSTOMERS.filter(c=>c.name.toLowerCase().includes(search.toLowerCase())||c.location.toLowerCase().includes(search.toLowerCase()));
+  return (
+    <div style={{padding:"1.5rem",animation:"fadeIn 0.3s ease"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"1.5rem"}}>
+        <div>
+          <div style={{fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace",letterSpacing:"0.08em",marginBottom:4}}>CUSTOMER CRM</div>
+          <h1 style={{fontSize:22,fontWeight:700,letterSpacing:"-0.02em"}}>Customers</h1>
+        </div>
+        <Btn size="sm">+ Add Customer</Btn>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:"1.5rem"}}>
+        <Metric label="Total customers" value={CUSTOMERS.length} color={T.text}/>
+        <Metric label="On free trial" value={CUSTOMERS.filter(c=>c.status==="trial").length} sub="CONVERTING SOON" color={T.warn}/>
+        <Metric label="Paying subscribers" value={CUSTOMERS.filter(c=>c.status==="paid").length} color={T.accent}/>
+      </div>
+      <Card style={{padding:0}}>
+        <div style={{padding:"1rem 1.25rem",borderBottom:`0.5px solid ${T.border}`}}>
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search customers..."
+            style={{background:T.surface2,border:`0.5px solid ${T.border}`,borderRadius:8,padding:"8px 12px",fontSize:13,color:T.text,width:"100%",maxWidth:280}}/>
+        </div>
+        <div style={{overflowX:"auto"}}>
+          <table style={{width:"100%",borderCollapse:"collapse",minWidth:600}}>
+            <thead>
+              <tr style={{borderBottom:`0.5px solid ${T.border}`}}>
+                {["Customer","Plan","Cameras","Location","Status",""].map(h=>(
+                  <th key={h} style={{padding:"10px 16px",fontSize:11,fontWeight:600,color:T.muted,textAlign:"left",letterSpacing:"0.04em"}}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(c=>(
+                <tr key={c.id} style={{borderBottom:`0.5px solid ${T.border}`,transition:"background 0.15s"}}
+                  onMouseEnter={e=>e.currentTarget.style.background=T.surface2}
+                  onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+                  <td style={{padding:"12px 16px"}}>
+                    <div style={{display:"flex",alignItems:"center",gap:10}}>
+                      <div style={{width:32,height:32,borderRadius:"50%",background:T.accentDim,display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,fontWeight:700,color:T.accent,flexShrink:0}}>{c.name[0]}</div>
+                      <div>
+                        <div style={{fontSize:13,fontWeight:500}}>{c.name}</div>
+                        <div style={{fontSize:11,color:T.muted}}>{c.phone}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td style={{padding:"12px 16px"}}><Badge color={c.plan==="Enterprise"?"blue":c.plan==="Business"?"accent":"gray"}>{c.plan}</Badge></td>
+                  <td style={{padding:"12px 16px",fontSize:13,fontFamily:"'DM Mono',monospace"}}>{c.cams}</td>
+                  <td style={{padding:"12px 16px",fontSize:12,color:T.muted}}>{c.location}</td>
+                  <td style={{padding:"12px 16px"}}><Badge color={c.status==="paid"?"accent":"warn"}>{c.status==="paid"?"Paying":`Trial · ${c.end}`}</Badge></td>
+                  <td style={{padding:"12px 16px"}}><Btn variant="secondary" size="sm">Manage</Btn></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
+  );
+};
+
+const PlansPage = () => (
+  <div style={{padding:"1.5rem",animation:"fadeIn 0.3s ease"}}>
+    <div style={{textAlign:"center",marginBottom:"2rem"}}>
+      <Badge color="accent" style={{marginBottom:12}}>SUBSCRIPTION PLANS</Badge>
+      <h1 style={{fontSize:28,fontWeight:800,letterSpacing:"-0.03em",marginBottom:8}}>Simple, transparent pricing</h1>
+      <p style={{fontSize:14,color:T.muted,maxWidth:400,margin:"0 auto",lineHeight:1.7}}>All plans include a 2-month free trial. Razorpay auto-billing starts on day 61.</p>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(240px,1fr))",gap:12,maxWidth:860,margin:"0 auto"}}>
+      {PLANS.map(plan=>(
+        <div key={plan.name} style={{background:T.surface,border:plan.popular?`1.5px solid ${T.accent}`:`0.5px solid ${T.border}`,
+          borderRadius:16,padding:"1.5rem",position:"relative",transition:"transform 0.2s"}}
+          onMouseEnter={e=>e.currentTarget.style.transform="translateY(-3px)"}
+          onMouseLeave={e=>e.currentTarget.style.transform="none"}>
+          {plan.popular&&<div style={{position:"absolute",top:-12,left:"50%",transform:"translateX(-50%)",background:T.accent,
+            color:"#001A0D",fontSize:10,fontWeight:700,padding:"3px 14px",borderRadius:20,whiteSpace:"nowrap"}}>MOST POPULAR</div>}
+          <div style={{fontSize:11,color:T.muted,letterSpacing:"0.08em",marginBottom:6}}>{plan.name.toUpperCase()}</div>
+          <div style={{fontSize:32,fontWeight:800,letterSpacing:"-0.03em",marginBottom:2}}>₹{plan.price.toLocaleString()}<span style={{fontSize:14,fontWeight:400,color:T.muted}}>/mo</span></div>
+          <div style={{fontSize:12,color:T.muted,marginBottom:"1.25rem"}}>Up to {plan.cams===999?"unlimited":plan.cams} cameras</div>
+          <div style={{marginBottom:"1.5rem"}}>
+            {plan.features.map((f,i)=>(
+              <div key={i} style={{display:"flex",gap:8,alignItems:"flex-start",padding:"5px 0",fontSize:13}}>
+                <span style={{color:T.accent,flexShrink:0,marginTop:1}}>✓</span>
+                <span style={{color:f.includes("FREE")?T.accent:T.text,fontWeight:f.includes("FREE")?600:400}}>{f}</span>
+              </div>
+            ))}
+          </div>
+          <Btn variant={plan.popular?"primary":"secondary"} style={{width:"100%",justifyContent:"center"}}>Start free trial →</Btn>
+        </div>
+      ))}
+    </div>
+  </div>
+);
+
+const SettingsPage = () => {
+  const [emailAlert,setEmailAlert] = useState(true);
+  const [wpAlert,setWpAlert] = useState(true);
+  const [aiDet,setAiDet] = useState(true);
+  const [nightMode,setNightMode] = useState(false);
+  const [saved,setSaved] = useState(false);
+  const save = () => { setSaved(true); setTimeout(()=>setSaved(false),2000); };
+  return (
+    <div style={{padding:"1.5rem",animation:"fadeIn 0.3s ease",maxWidth:620}}>
+      <div style={{marginBottom:"1.5rem"}}>
+        <div style={{fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace",letterSpacing:"0.08em",marginBottom:4}}>CONFIGURATION</div>
+        <h1 style={{fontSize:22,fontWeight:700,letterSpacing:"-0.02em"}}>Settings</h1>
+      </div>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <Card>
+          <div style={{fontSize:11,fontWeight:600,color:T.muted,letterSpacing:"0.06em",marginBottom:12}}>COMPANY INFO</div>
+          {[["Company name","Brother's Smart Surveillance AI"],["UDYAM No.","UDYAM-MH-18-0532295"],["PAN","ABGFB6386D"],["Email","brothers.smartsurveillance.ai@gmail.com"],["Phone","7208974398"],["Address","202, BLDG NO 3-D, MHADA Colony, Malad East, Mumbai 400097"]].map(([l,v])=>(
+            <div key={l} style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",padding:"8px 0",borderBottom:`0.5px solid ${T.border}`,gap:12}}>
+              <span style={{fontSize:13,color:T.muted,flexShrink:0}}>{l}</span>
+              <span style={{fontSize:12,fontWeight:500,textAlign:"right",wordBreak:"break-all"}}>{v}</span>
+            </div>
+          ))}
+        </Card>
+        <Card>
+          <div style={{fontSize:11,fontWeight:600,color:T.muted,letterSpacing:"0.06em",marginBottom:12}}>NOTIFICATIONS</div>
+          {[["Email alerts",emailAlert,setEmailAlert],["WhatsApp alerts",wpAlert,setWpAlert]].map(([l,v,s])=>(
+            <div key={l} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 0",borderBottom:`0.5px solid ${T.border}`}}>
+              <span style={{fontSize:13}}>{l}</span><Toggle value={v} onChange={s}/>
+            </div>
+          ))}
+        </Card>
+        <Card>
+          <div style={{fontSize:11,fontWeight:600,color:T.muted,letterSpacing:"0.06em",marginBottom:12}}>AI FEATURES</div>
+          {[["AI object detection",aiDet,setAiDet],["Night vision enhancement",nightMode,setNightMode]].map(([l,v,s])=>(
+            <div key={l} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 0",borderBottom:`0.5px solid ${T.border}`}}>
+              <span style={{fontSize:13}}>{l}</span><Toggle value={v} onChange={s}/>
+            </div>
+          ))}
+        </Card>
+        <Btn onClick={save} style={{alignSelf:"flex-start",background:saved?T.accentDim:T.accent,color:saved?T.accent:"#001A0D",border:saved?`1px solid ${T.accent}`:"none"}}>
+          {saved?"✓ Saved!":"Save changes"}
+        </Btn>
+      </div>
+    </div>
+  );
+};
+
+// Landing Page
+const LandingPage = ({onLogin}) => {
+  const [mode,setMode] = useState("home");
+  const [form,setForm] = useState({name:"",phone:"",email:"",plan:"Business"});
+  const [submitted,setSubmitted] = useState(false);
+
+  if(submitted) return (
+    <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",padding:"2rem"}}>
+      <div style={{textAlign:"center",maxWidth:400}}>
+        <div style={{fontSize:48,marginBottom:16}}>◎</div>
+        <h2 style={{fontSize:22,fontWeight:700,marginBottom:8,color:T.accent}}>You're all set!</h2>
+        <p style={{fontSize:14,color:T.muted,lineHeight:1.7,marginBottom:"1.5rem"}}>Welcome to Brother's Smart Surveillance AI. Your 2-month free trial has started. Our team from Malad East will contact you within 24 hours to schedule installation.</p>
+        <Badge color="accent" style={{marginBottom:"1.5rem",fontSize:12,padding:"4px 14px"}}>WhatsApp: 7208974398</Badge>
+        <div style={{marginTop:"1rem"}}><Btn onClick={onLogin} size="lg">Go to dashboard →</Btn></div>
+      </div>
+    </div>
+  );
+
+  if(mode==="signup") return (
+    <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",padding:"2rem",background:T.bg}}>
+      <Card style={{width:"100%",maxWidth:420}}>
+        <div style={{textAlign:"center",marginBottom:"1.5rem"}}>
+          <Badge color="accent" style={{marginBottom:10,fontSize:11}}>2 MONTHS FREE · NO CREDIT CARD</Badge>
+          <h2 style={{fontSize:22,fontWeight:700}}>Start your free trial</h2>
+          <p style={{fontSize:13,color:T.muted,marginTop:4}}>Mumbai-based installation team</p>
+        </div>
+        {[["Full name","name","text","Raj Sharma"],["WhatsApp number","phone","tel","+91 98765 43210"],["Email address","email","email","raj@example.com"]].map(([l,k,t,ph])=>(
+          <div key={k} style={{marginBottom:12}}>
+            <label style={{fontSize:12,color:T.muted,display:"block",marginBottom:4}}>{l}</label>
+            <input type={t} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})} placeholder={ph}
+              style={{width:"100%",background:T.surface2,border:`0.5px solid ${T.border}`,borderRadius:9,padding:"10px 14px",fontSize:14,color:T.text}}/>
+          </div>
+        ))}
+        <div style={{marginBottom:"1.5rem"}}>
+          <label style={{fontSize:12,color:T.muted,display:"block",marginBottom:4}}>Select plan</label>
+          <select value={form.plan} onChange={e=>setForm({...form,plan:e.target.value})}
+            style={{width:"100%",background:T.surface2,border:`0.5px solid ${T.border}`,borderRadius:9,padding:"10px 14px",fontSize:14,color:T.text}}>
+            <option value="Home">Home — ₹999/month after trial</option>
+            <option value="Business">Business — ₹2,499/month after trial</option>
+            <option value="Enterprise">Enterprise — ₹5,999/month after trial</option>
+          </select>
+        </div>
+        <Btn style={{width:"100%",justifyContent:"center"}} onClick={()=>setSubmitted(true)}>Start 2-month free trial →</Btn>
+        <div style={{textAlign:"center",marginTop:12,fontSize:12,color:T.muted}}>
+          Already a customer?&nbsp;<span onClick={onLogin} style={{color:T.accent,cursor:"pointer"}}>Login to dashboard</span>
+        </div>
+        <div style={{textAlign:"center",marginTop:8}}><span onClick={()=>setMode("home")} style={{fontSize:12,color:T.muted,cursor:"pointer"}}>← Back</span></div>
+      </Card>
+    </div>
+  );
+
+  return (
+    <div style={{minHeight:"100vh",background:T.bg}}>
+      <nav style={{display:"flex",alignItems:"center",padding:"1rem 1.5rem",borderBottom:`0.5px solid ${T.border}`,background:T.surface,position:"sticky",top:0,zIndex:10}}>
+        <div style={{display:"flex",alignItems:"center",gap:10,flex:1}}>
+          <div style={{width:32,height:32,borderRadius:9,background:T.accentDim,border:`1px solid ${T.accent}30`,display:"flex",alignItems:"center",justifyContent:"center"}}>
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="4" stroke={T.accent} strokeWidth="1.5"/><circle cx="9" cy="9" r="7.5" stroke={T.accent} strokeWidth="0.75" strokeDasharray="3 2"/></svg>
+          </div>
+          <div>
+            <div style={{fontSize:13,fontWeight:700,letterSpacing:"-0.01em"}}>Brother's Smart Surveillance AI</div>
+            <div style={{fontSize:9,color:T.accent,fontFamily:"'DM Mono',monospace"}}>MUMBAI · MSME REGISTERED · UDYAM-MH-18-0532295</div>
+          </div>
+        </div>
+        <div style={{display:"flex",gap:8}}>
+          <Btn variant="secondary" size="sm" onClick={onLogin}>Admin Login</Btn>
+          <Btn size="sm" onClick={()=>setMode("signup")}>Free Trial →</Btn>
+        </div>
+      </nav>
+
+      {/* Hero */}
+      <div style={{textAlign:"center",padding:"5rem 1.5rem 4rem",maxWidth:680,margin:"0 auto"}}>
+        <div style={{display:"flex",justifyContent:"center",gap:8,marginBottom:"1.5rem",flexWrap:"wrap"}}>
+          <Badge color="accent"><Dot color={T.accent} size={5}/>&nbsp;LIVE · MUMBAI SUBURBS</Badge>
+          <Badge color="blue">MSME CERTIFIED</Badge>
+          <Badge color="gray">INCORPORATED 13 JAN 2026</Badge>
+        </div>
+        <h1 style={{fontSize:"clamp(2rem,6vw,3.5rem)",fontWeight:800,lineHeight:1.1,letterSpacing:"-0.03em",marginBottom:"1.25rem"}}>
+          AI Security that<br/><span style={{color:T.accent}}>never sleeps.</span>
+        </h1>
+        <p style={{fontSize:16,color:T.muted,lineHeight:1.8,marginBottom:"2rem",maxWidth:520,margin:"0 auto 2rem"}}>
+          Professional CCTV installation with real-time AI detection — face recognition, intrusion alerts, vehicle tracking. Trusted by Mumbai homes & businesses.
+        </p>
+        <div style={{display:"flex",gap:12,justifyContent:"center",flexWrap:"wrap"}}>
+          <Btn size="lg" onClick={()=>setMode("signup")}>Start 2 months FREE →</Btn>
+          <Btn variant="secondary" size="lg" onClick={onLogin}>View live demo</Btn>
+        </div>
+        <p style={{marginTop:"1rem",fontSize:12,color:T.muted}}>No credit card required · Auto-install setup · Mumbai-based support · Cancel anytime</p>
+      </div>
+
+      {/* Stats */}
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:10,padding:"0 1.5rem 3rem",maxWidth:860,margin:"0 auto"}}>
+        {[["500+","Cameras installed"],["99.7%","AI detection accuracy"],["< 2hrs","Installation time"],["24/7","AI monitoring"]].map(([v,l])=>(
+          <div key={l} style={{background:T.surface,border:`0.5px solid ${T.border}`,borderRadius:12,padding:"1.25rem",textAlign:"center"}}>
+            <div style={{fontSize:28,fontWeight:800,color:T.accent,letterSpacing:"-0.02em"}}>{v}</div>
+            <div style={{fontSize:12,color:T.muted,marginTop:4}}>{l}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Features */}
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:10,padding:"0 1.5rem 3rem",maxWidth:860,margin:"0 auto"}}>
+        {[["◉","Face recognition","Know exactly who enters your property at all times"],["◬","Instant alerts","WhatsApp + mobile push when threats are detected"],["◈","Vehicle tracking","License plate reading & parking zone monitoring"],["◇","Auto installation","Our team installs, configures & trains the AI in 2 hours"]].map(([icon,title,desc])=>(
+          <Card key={title} style={{textAlign:"center",padding:"1.5rem 1rem"}}>
+            <div style={{fontSize:28,marginBottom:10,color:T.accent}}>{icon}</div>
+            <div style={{fontSize:14,fontWeight:600,marginBottom:6}}>{title}</div>
+            <div style={{fontSize:12,color:T.muted,lineHeight:1.6}}>{desc}</div>
+          </Card>
+        ))}
+      </div>
+
+      {/* Pricing strip */}
+      <div style={{background:T.surface,borderTop:`0.5px solid ${T.border}`,borderBottom:`0.5px solid ${T.border}`,padding:"2rem 1.5rem",textAlign:"center",marginBottom:"3rem"}}>
+        <div style={{fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace",letterSpacing:"0.08em",marginBottom:8}}>PRICING — ALL PLANS INCLUDE 2 MONTHS FREE</div>
+        <div style={{display:"flex",justifyContent:"center",gap:"2rem",flexWrap:"wrap"}}>
+          {[["Home","₹999/mo","4 cameras"],["Business","₹2,499/mo","16 cameras"],["Enterprise","₹5,999/mo","Unlimited"]].map(([name,price,desc])=>(
+            <div key={name} style={{textAlign:"center"}}>
+              <div style={{fontSize:13,color:T.muted,marginBottom:2}}>{name}</div>
+              <div style={{fontSize:22,fontWeight:700,color:name==="Business"?T.accent:T.text}}>{price}</div>
+              <div style={{fontSize:11,color:T.muted}}>{desc}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{marginTop:"1.5rem"}}><Btn size="md" onClick={()=>setMode("signup")}>Get started free →</Btn></div>
+      </div>
+
+      {/* Footer */}
+      <div style={{padding:"1.5rem",textAlign:"center",borderTop:`0.5px solid ${T.border}`,fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace",letterSpacing:"0.04em"}}>
+        BROTHER'S SMART SURVEILLANCE AI · MALAD EAST, MUMBAI 400097<br/>
+        UDYAM-MH-18-0532295 · PAN: ABGFB6386D · 7208974398
+      </div>
+    </div>
+  );
+};
+
+// Sidebar
+const NAV = [
+  {id:"dashboard",icon:"⊞",label:"Dashboard"},
+  {id:"cameras",icon:"◉",label:"Cameras"},
+  {id:"alerts",icon:"◬",label:"Alerts",badge:2},
+  {id:"detection",icon:"◈",label:"AI Detection"},
+  {id:"customers",icon:"◎",label:"Customers"},
+  {id:"plans",icon:"◇",label:"Plans"},
+  {id:"settings",icon:"◌",label:"Settings"},
+];
+
+const Sidebar = ({active,setActive,collapsed,setCollapsed}) => (
+  <div style={{width:collapsed?54:215,background:T.surface,borderRight:`0.5px solid ${T.border}`,
+    display:"flex",flexDirection:"column",transition:"width 0.25s ease",flexShrink:0,zIndex:10}}>
+    <div style={{padding:collapsed?"18px 11px":"18px 14px",borderBottom:`0.5px solid ${T.border}`,display:"flex",alignItems:"center",gap:9,overflow:"hidden"}}>
+      <div style={{width:30,height:30,borderRadius:8,background:T.accentDim,border:`1px solid ${T.accent}30`,
+        display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+        <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="4" stroke={T.accent} strokeWidth="1.5"/><circle cx="9" cy="9" r="7.5" stroke={T.accent} strokeWidth="0.75" strokeDasharray="3 2"/></svg>
+      </div>
+      {!collapsed&&<div style={{overflow:"hidden"}}>
+        <div style={{fontSize:12,fontWeight:700,whiteSpace:"nowrap",letterSpacing:"-0.01em"}}>Brother's SSA</div>
+        <div style={{fontSize:8,color:T.accent,fontFamily:"'DM Mono',monospace",letterSpacing:"0.05em"}}>SMART SURVEILLANCE AI</div>
+      </div>}
+    </div>
+    <nav style={{flex:1,padding:"10px 6px"}}>
+      {NAV.map(item=>(
+        <div key={item.id} onClick={()=>setActive(item.id)} style={{display:"flex",alignItems:"center",gap:9,
+          padding:collapsed?"10px 11px":"9px 11px",borderRadius:8,marginBottom:2,cursor:"pointer",
+          background:active===item.id?T.accentDim:"transparent",color:active===item.id?T.accent:T.muted,
+          transition:"all 0.15s",position:"relative",overflow:"hidden"}}
+          onMouseEnter={e=>{if(active!==item.id)e.currentTarget.style.background=T.surface2}}
+          onMouseLeave={e=>{if(active!==item.id)e.currentTarget.style.background="transparent"}}>
+          {active===item.id&&<div style={{position:"absolute",left:0,top:"20%",bottom:"20%",width:2.5,background:T.accent,borderRadius:"0 3px 3px 0"}}/>}
+          <span style={{fontSize:15,flexShrink:0}}>{item.icon}</span>
+          {!collapsed&&<span style={{fontSize:13,fontWeight:active===item.id?600:400,whiteSpace:"nowrap",flex:1}}>{item.label}</span>}
+          {!collapsed&&item.badge&&<span style={{background:T.danger,color:"#fff",fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:9}}>{item.badge}</span>}
+        </div>
+      ))}
+    </nav>
+    <div style={{padding:"10px 6px",borderTop:`0.5px solid ${T.border}`}}>
+      <div onClick={()=>setCollapsed(!collapsed)} style={{display:"flex",alignItems:"center",justifyContent:"center",
+        padding:"8px",borderRadius:8,cursor:"pointer",color:T.muted,transition:"background 0.15s"}}
+        onMouseEnter={e=>e.currentTarget.style.background=T.surface2}
+        onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+        <span style={{fontSize:13,transform:collapsed?"rotate(180deg)":"none",transition:"transform 0.25s",display:"block"}}>◁</span>
+        {!collapsed&&<span style={{fontSize:12,marginLeft:7}}>Collapse</span>}
+      </div>
+    </div>
+  </div>
+);
+
+// Main App
+export default function App() {
+  const [loggedIn,setLoggedIn] = useState(false);
+  const [page,setPage] = useState("dashboard");
+  const [collapsed,setCollapsed] = useState(false);
+  const pages = {dashboard:<DashboardPage/>,cameras:<CamerasPage/>,alerts:<AlertsPage/>,detection:<DetectionPage/>,customers:<CustomersPage/>,plans:<PlansPage/>,settings:<SettingsPage/>};
+  if(!loggedIn) return <LandingPage onLogin={()=>setLoggedIn(true)}/>;
+  return (
+    <div style={{display:"flex",height:"100vh",overflow:"hidden"}}>
+      <Sidebar active={page} setActive={setPage} collapsed={collapsed} setCollapsed={setCollapsed}/>
+      <div style={{flex:1,overflow:"auto",background:T.bg}}>
+        <div style={{position:"sticky",top:0,zIndex:5,background:T.bg,borderBottom:`0.5px solid ${T.border}`,
+          padding:"0.7rem 1.5rem",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+          <div style={{fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace"}}>BSSA / {page.toUpperCase()}</div>
+          <div style={{display:"flex",alignItems:"center",gap:10}}>
+            <Badge color="accent"><Dot color={T.accent} size={5}/>&nbsp;3 LIVE</Badge>
+            <Badge color="danger">2 ALERTS</Badge>
+            <div onClick={()=>setLoggedIn(false)} title="Logout" style={{width:28,height:28,borderRadius:"50%",background:T.accentDim,
+              display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,color:T.accent,cursor:"pointer",fontWeight:700}}>B</div>
+          </div>
+        </div>
+        <div key={page}>{pages[page]}</div>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
